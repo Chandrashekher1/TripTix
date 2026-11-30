@@ -1,88 +1,72 @@
-import React, { useContext, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { LuBus, LuUser } from "react-icons/lu";
-import { IoIosSearch } from "react-icons/io";
-import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
-import Box from '@mui/material/Box';
-import Login from './Login';
-import AuthContext from '../context/AuthContext';
+import { useContext, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { BusFront, LogIn, MapPinned, Menu, UserRound, X } from 'lucide-react'
+import AuthContext from '../context/AuthContext'
 
 const Navbar = () => {
-  const [open, setOpen] = useState(false);
-  const navigate = useNavigate();
-  const { token } = useContext(AuthContext);
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const { token } = useContext(AuthContext)
+  const navigate = useNavigate()
   const location = useLocation()
-  const handleOpen = () => setOpen(true);
-  const handleClose = () => setOpen(false);
 
   const handleProfileClick = () => {
-    if (token) {
-      navigate('/profile');
-    } else {
-      handleOpen();
-    }
-  };
+    if (token) navigate('/profile')
+    else navigate('/login')
+  }
+
+  const navLink = (to, label, icon) => (
+    <Link
+      to={to}
+      onClick={() => setMobileOpen(false)}
+      className={`site-nav-link ${location.pathname === to ? 'is-active' : ''}`}
+    >
+      {icon}
+      {label}
+    </Link>
+  )
 
   return (
-    <div className="flex items-center gap-4">
-      <Link
-        to="/"
-          className={`hidden md:flex items-center rounded-md px-4 py-2 font-medium transition
-            ${location.pathname === '/' ? 'bg-green-50 text-[#23a983]' : 'hover:bg-green-50 hover:text-[#23a983]'}
-          `}
+    <>
+      <nav className="site-nav-desktop" aria-label="Main navigation">
+        {navLink('/', 'Find a bus', <BusFront className="site-nav-icon" size={16} strokeWidth={1.8} aria-hidden="true" />)}
+        {navLink('/track-bus', 'Track a bus', <MapPinned className="site-nav-icon" size={16} strokeWidth={1.8} aria-hidden="true" />)}
+        <button
+          onClick={handleProfileClick}
+          className={`site-nav-link site-nav-action ${location.pathname === '/profile' ? 'is-active' : ''}`}
+          type="button"
         >
-          <IoIosSearch className="text-xl mr-1" />
-          Search
-        </Link>
+          {token ? <UserRound className="site-nav-icon" size={16} aria-hidden="true" /> : <LogIn className="site-nav-icon" size={16} aria-hidden="true" />}
+          {token ? 'Profile' : 'Sign in'}
+        </button>
+      </nav>
 
-        <Link
-          to="/track-bus"
-          className={`hidden md:flex items-center rounded-md px-4 py-2 font-medium transition
-            ${location.pathname === '/track-bus' ? 'bg-green-50 text-[#23a983]' : 'hover:bg-green-50 hover:text-[#23a983]'}
-          `}
-        >
-          <LuBus className="text-lg mr-1" />
-          Track Bus
-      </Link>
-
-      <Button
-        onClick={handleProfileClick}
-        variant="text"
-        sx={{
-          color: location.pathname === '/profile' ? '#23a983' : 'black',
-          backgroundColor: location.pathname === '/profile' ? '#f0fdf4' : 'transparent',
-          px: 2.5,
-          py: 1.2,
-          textTransform: 'none',
-          fontWeight: 600,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 1,
-          '&:hover': {
-            backgroundColor: '#f0fdf4',
-            color: '#23a983'
-          }
-        }}
+      <button
+        className="site-nav-toggle"
+        onClick={() => setMobileOpen((open) => !open)}
+        aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+        aria-expanded={mobileOpen}
+        type="button"
       >
-        <LuUser className="text-lg" />
-        {token ? 'Profile' : 'Sign In'}
-      </Button>
+        {mobileOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
+      </button>
 
+      {mobileOpen && (
+        <nav className="site-nav-mobile" aria-label="Mobile navigation">
+          {navLink('/', 'Find a bus', <BusFront className="site-nav-icon" size={16} strokeWidth={1.8} aria-hidden="true" />)}
+          {navLink('/track-bus', 'Track a bus', <MapPinned className="site-nav-icon" size={16} strokeWidth={1.8} aria-hidden="true" />)}
+          <button
+            onClick={() => { setMobileOpen(false); handleProfileClick() }}
+            className="site-nav-link site-nav-action"
+            type="button"
+          >
+            {token ? <UserRound className="site-nav-icon" size={16} aria-hidden="true" /> : <LogIn className="site-nav-icon" size={16} aria-hidden="true" />}
+            {token ? 'Profile' : 'Sign in'}
+          </button>
+        </nav>
+      )}
 
-      <Dialog
-        open={open}
-        onClose={handleClose}
-        sx={{
-          borderRadius: 9
-        }}
-      >
-        <Box>
-          {!token && <Login onClose={handleClose} />}
-        </Box>
-      </Dialog>
-    </div>
-  );
-};
+    </>
+  )
+}
 
-export default Navbar;
+export default Navbar

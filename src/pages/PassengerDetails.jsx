@@ -1,37 +1,67 @@
-import React, { useContext, useEffect, useRef, useState } from 'react'
-import { IoIosArrowRoundBack } from 'react-icons/io'
-import { LuUser } from "react-icons/lu";
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Clock, CreditCard, Loader2, ShieldCheck, User } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Booking_API, Bus_API, Razorpay_API, Payment_Verify_API, Socket_URL } from '../utils/constant';
 import { io } from 'socket.io-client';
-import AuthContext from '../context/AuthContext';
-import { motion } from "framer-motion"
+// eslint-disable-next-line no-unused-vars
+import { motion } from 'framer-motion';
+import { toast } from 'sonner';
 import Dialog from '@mui/material/Dialog';
 import Box from '@mui/material/Box';
+import { Bus_API, Payment_API } from '../utils/constant';
+import { apiFetch } from '../utils/apiFetch';
+import AuthContext from '../context/AuthContext';
 import Login from '../components/Login';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
+import { Badge } from '../components/ui/badge';
+import { Select } from '../components/ui/select';
+
+const SOCKET_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
+
+const loadRazorpayScript = () => {
+  if (window.Razorpay) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const existing = document.querySelector(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+    if (existing) {
+      existing.addEventListener('load', () => resolve(true));
+      existing.addEventListener('error', () => resolve(false));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+};
 
 const PassengerDetails = () => {
-  const navigate = useNavigate()
-  const { state } = useLocation()
-  const [BusDetails, setBusDetails] = useState({})
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const [busDetails, setBusDetails] = useState({});
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+  const [processingPayment, setProcessingPayment] = useState(false);
   const [passengerDetails, setPassengerDetails] = useState(
-      state?.selectedSeats
-        ? state.selectedSeats.map((seatId) => ({
-            seatId,
-            name: '',
-            age: '',
-            gender: ''
-          }))
-        : []
-  )
-  const socketRef = useRef(null)
-  const {token} = useContext(AuthContext)
+    state?.selectedSeats
+      ? state.selectedSeats.map((seatId) => ({
+          seatId,
+          name: '',
+          age: '',
+          gender: '',
+        }))
+      : []
+  );
+  const socketRef = useRef(null);
+  const { token } = useContext(AuthContext);
 
   useEffect(() => {
     if (!token) return;
-    const socket = io(Socket_URL, { auth: { token } });
+    const socket = io(SOCKET_URL, { auth: { token } });
     socketRef.current = socket;
     return () => {
       socket.disconnect();
@@ -43,46 +73,16 @@ const PassengerDetails = () => {
     if (!state?.busId) return;
     const fetchBusDetails = async () => {
       try {
-        const fetchBus = await fetch(`${Bus_API}/${state.busId}`);
-        const json = await fetchBus.json();
+        const res = await fetch(`${Bus_API}/${state.busId}`);
+        const json = await res.json();
         setBusDetails(json);
       } catch (err) {
-        console.log(err.message);
+        console.error(err.message);
+        toast.error('Failed to load bus details.');
       }
     };
     fetchBusDetails();
   }, [state?.busId]);
-
-  const handleBooking = async (activeToken) => {
-    const userId = localStorage.getItem("userId") || localStorage.getItem("user");
-    const currentToken = activeToken || token;
-
-    try {
-      const res = await fetch(Booking_API, {
-        method: 'POST',
-        headers: {
-          'authorization': currentToken,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          userId,
-          busId: state?.busId,
-          seatIds: state?.selectedSeats,
-          passengerDetails
-        })
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        alert("Booking successful!");
-        navigate('/profile');
-      } 
-
-    } catch (err) {
-      console.error(err.message);
-      alert("Something went wrong. Please try again.");
-    }
-  }
 
   const handlePayment = async () => {
     setPaymentError('');
@@ -91,90 +91,117 @@ const PassengerDetails = () => {
       return;
     }
 
+    setProcessingPayment(true);
     try {
-      const res = await fetch(Razorpay_API, {
+      const sdkLoaded = await loadRazorpayScript();
+      if (!sdkLoaded || !window.Razorpay) {
+        const sdkErr = 'Failed to load Razorpay payment gateway. Please try again.';
+        setPaymentError(sdkErr);
+        toast.error(sdkErr);
+        return;
+      }
+
+      const res = await apiFetch(`${Payment_API}/create-order`, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'Authorization': token
+          Authorization: token,
         },
         body: JSON.stringify({
-          amount: BusDetails.price * (state?.selectedSeats?.length || 0),
+          amount: busDetails.price * (state?.selectedSeats?.length || 0),
           tripId: state?.tripId,
           seatIds: state?.selectedSeats,
-          passengerDetails
-        })
-      })
-      const data = await res.json()
+          passengerDetails,
+        }),
+      });
+      const data = await res.json();
       if (!res.ok || !data.success) {
-        setPaymentError(data.message || 'Failed to initiate payment.');
+        const errMsg = data.message || 'Failed to initiate payment.';
+        setPaymentError(errMsg);
+        toast.error(errMsg);
         return;
       }
 
       const options = {
-        key: data.key || import.meta.env.VITE_RAZORPAY_KEY_ID, 
+        key: data.key || import.meta.env.VITE_RAZORPAY_KEY_ID,
         amount: data.amount,
         currency: data.currency,
         name: 'TripTix Booking',
         description: 'Bus Ticket Booking',
         order_id: data.id,
-        handler: async function(response) {
+        handler: async function (response) {
           try {
-            const verifyRes = await fetch(Payment_Verify_API, {
+            const verifyRes = await apiFetch(`${Payment_API}/verify`, {
               method: 'POST',
               headers: {
-                'Content-Type': 'application/json',
-                'Authorization': token
+                Authorization: token,
               },
               body: JSON.stringify({
                 razorpayOrderId: response.razorpay_order_id,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature,
-                passengerDetails
-              })
+                passengerDetails,
+              }),
             });
             const verifyData = await verifyRes.json();
             if (verifyData.success) {
-              alert('Payment verified & booking confirmed!');
+              toast.success('Payment verified & booking confirmed!');
               navigate('/profile');
             } else {
-              setPaymentError(verifyData.message || 'Payment verification failed.');
+              const verifyErr = verifyData.message || 'Payment verification failed.';
+              setPaymentError(verifyErr);
+              toast.error(verifyErr);
             }
           } catch (err) {
             console.error('Payment verification error:', err);
-            setPaymentError('Payment verification failed. Please contact support.');
+            const verifyErr = 'Payment verification failed. Please contact support.';
+            setPaymentError(verifyErr);
+            toast.error(verifyErr);
           }
         },
         modal: {
           ondismiss: () => {
-            setPaymentError('Payment was cancelled.');
-            socketRef.current?.emit('unlockSeats', { tripId: state?.tripId, seatIds: state?.selectedSeats })
-          }
+            const cancelMsg = 'Payment was cancelled.';
+            setPaymentError(cancelMsg);
+            toast.error(cancelMsg);
+            socketRef.current?.emit('unlockSeats', {
+              tripId: state?.tripId,
+              seatIds: state?.selectedSeats,
+            });
+          },
         },
         theme: {
-          color: '#3399cc'
-        }
-      }
-      const rzp = new window.Razorpay(options)
+          color: '#10b981',
+        },
+      };
+      const rzp = new window.Razorpay(options);
       rzp.open();
     } catch (error) {
-      console.error("Payment error:", error);
-      setPaymentError(error.message || 'Payment error occurred.');
+      console.error('Payment error:', error);
+      const errMsg = error.message || 'Payment error occurred.';
+      setPaymentError(errMsg);
+      toast.error(errMsg);
+    } finally {
+      setProcessingPayment(false);
     }
-  }
-  const departureTime = new Date(BusDetails.dep_time).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+  };
 
-  const arrivalTime = new Date(BusDetails.arrivalTime).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+  const departureTime = busDetails.dep_time
+    ? new Date(busDetails.dep_time).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '--:--';
+
+  const arrivalTime = busDetails.arrivalTime
+    ? new Date(busDetails.arrivalTime).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '--:--';
 
   const getDuration = (depTime, arrTime) => {
     const dep = new Date(depTime);
-    let arr = new Date(arrTime);
+    const arr = new Date(arrTime);
 
     if (isNaN(dep) || isNaN(arr)) return '--';
 
@@ -186,139 +213,236 @@ const PassengerDetails = () => {
     const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
 
     return `${hours}h ${minutes}m`;
-  }
+  };
 
   const isFormValid = () => {
-    return passengerDetails.every(passenger =>
-      passenger.name.trim() !== '' &&
-      passenger.age &&
-      passenger.gender !== ''
+    return (
+      passengerDetails.length > 0 &&
+      passengerDetails.every(
+        (passenger) =>
+          passenger.name.trim() !== '' &&
+          passenger.age &&
+          passenger.gender !== ''
+      )
     );
   };
 
-  const fadeInUp = {
-    hidden: { opacity: 0, y: 60 },
-    visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: "easeOut" } },
+  const updatePassenger = (index, field, value) => {
+    setPassengerDetails((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, [field]: value } : item))
+    );
   };
+
+  const seatCount = state?.selectedSeats?.length || 0;
+  const totalAmount = (busDetails.price || 0) * seatCount;
+
   return (
-    
-    <div className='bg-[#f5fefa] py-8 px-4 border-b border-b-gray-800'>
-      <div className='flex justify-between md:justify-normal md:mx-40'>
-        <p className='flex font-semibold cursor-pointer text-black hover:border rounded-lg border-transparent px-4 hover:bg-green-200' onClick={() => navigate('/available-seat')}>
-          <IoIosArrowRoundBack className='my-1 mx-2 text-xl'/> Back to Buses
-        </p>
-        <h1 className='flex flex-col font-bold text-2xl md:mx-16 text-black'>
-          Passenger Details <span className='text-lg font-medium text-gray-700'>Fill details for all passengers</span>
-        </h1>
-      </div>
+    <div className="passenger-details-page min-h-screen bg-slate-900 text-slate-100 py-8 md:py-12 px-4 sm:px-6 lg:px-12">
       <motion.div
-      variants={fadeInUp}
-        initial="hidden"
-        whileInView="visible"
-        viewport={{ once: true }}
+        initial={{ opacity: 0, y: 24 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.45, ease: 'easeOut' }}
+        className="max-w-6xl mx-auto"
       >
+        {/* Header */}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
+          <Button
+            variant="outline"
+            onClick={() => navigate('/available-seat')}
+            className="w-fit"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to Buses
+          </Button>
 
-        <div className='md:mx-40 md:flex md:gap-8'>
-          <div className='flex flex-col gap-6 md:w-2/3 my-2'>
-          {state?.selectedSeats?.map((seat, index) => (
-            <form key={seat} className="bg-white rounded-xl p-6 text-black shadow-lg">
-              <p className="font-semibold text-lg mb-4 flex items-center gap-2 text-black">
-                <LuUser className="text-xl text-black" />
-                Passenger {index + 1} 
-              </p>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-semibold mb-1">Full Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Enter full name"
-                    value={passengerDetails[index].name}
-                    onChange={(e) => {
-                      const updated = [...passengerDetails];
-                      updated[index].name = e.target.value;
-                      setPassengerDetails(updated);
-                    }}
-                    className="w-full px-4 py-2 rounded-md  border border-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold mb-1">Age *</label>
-                  <input
-                    type="number"
-                    required
-                    placeholder="Enter age"
-                    value={passengerDetails[index].age}
-                    onChange={(e) => {
-                      const updated = [...passengerDetails];
-                      updated[index].age = e.target.value;
-                      setPassengerDetails(updated);
-                    }}
-                    className="w-full px-4 py-2 rounded-md  border border-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold mb-1">Gender *</label>
-                  <select
-                    required
-                    value={passengerDetails[index].gender}
-                    onChange={(e) => {
-                      const updated = [...passengerDetails];
-                      updated[index].gender = e.target.value;
-                      setPassengerDetails(updated);
-                    }}
-                    className="w-full px-4 py-2 rounded-md  border border-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-500"
-                  >
-                    <option value="" disabled>Select gender</option>
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-                
-              </div>
-            </form>
-
-          ))}
-
-          </div>
-
-          <div className='bg-white rounded-lg p-6 shadow-lg mt-8 md:mt-0 md:w-1/3 h-fit sticky top-24'>
-            <h1 className='font-semibold text-2xl mb-4'>Booking Summary</h1>
-            <p className='text-lg font-semibold'>{`${BusDetails.operator || ''} - ${BusDetails.busType || ''}`}</p>
-
-            <p className='flex justify-between mt-2'>Departure <span className='font-bold'>{departureTime}</span></p>
-            <p className='flex justify-between'>Arrival <span className='font-bold'>{arrivalTime}</span></p>
-            <p className='flex justify-between'>Duration <span className='font-bold'>{getDuration(departureTime,arrivalTime)}</span></p>
-
-            <div className='border-b my-4 border-gray-200'></div>
-            {paymentError && <p className='mb-3 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700'>{paymentError}</p>}
-            <div className='border-b border-gray-300 my-4'></div>
-            <div>
-              <p className='flex justify-between my-2'>Base Fare ({state?.selectedSeats?.length || 0}) <span>₹{(BusDetails.price || 0) * (state?.selectedSeats?.length || 0)}</span></p>
-              <p className='flex justify-between my-2 font-bold text-xl'>Total <span className='text-blue-700'>₹{(BusDetails.price || 0) * (state?.selectedSeats?.length || 0)}</span></p>
-            </div>
-
-              <button
-              className={`btn-primary w-full mt-4 cursor-pointer bg-[#23a983] rounded-lg px-4 py-2 text-white ${
-                !isFormValid() ? 'opacity-50 cursor-not-allowed' : 'active:scale-95'
-              }`}
-              onClick={handlePayment}
-              disabled={!isFormValid()}
-              >
-              Proceed to Payment
-            </button>
+          <div>
+            <h1 className="font-bold text-2xl md:text-3xl text-white">
+              Passenger Details
+            </h1>
+            <p className="text-sm md:text-base text-slate-400 mt-0.5">
+              Fill details for all {seatCount} selected{' '}
+              {seatCount === 1 ? 'passenger' : 'passengers'}
+            </p>
           </div>
         </div>
+
+        {seatCount === 0 ? (
+          <Card className="bg-slate-800/90 border-slate-700 max-w-lg mx-auto text-center p-8">
+            <CardContent className="pt-4 space-y-4">
+              <p className="text-slate-300">
+                No seats were selected. Please choose your seats first.
+              </p>
+              <Button onClick={() => navigate('/available-seat')}>
+                Browse Available Buses
+              </Button>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Passenger Forms */}
+            <div className="lg:col-span-2 flex flex-col gap-5">
+              {state?.selectedSeats?.map((seat, index) => (
+                <Card key={seat} className="bg-slate-800/90 border-slate-700">
+                  <CardHeader className="pb-4 border-b border-slate-700/70">
+                    <div className="flex items-center justify-between">
+                      <CardTitle className="flex items-center gap-2.5 text-lg text-white">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+                          <User className="w-4 h-4" />
+                        </span>
+                        Passenger {index + 1}
+                      </CardTitle>
+                      <Badge variant="default">Seat #{index + 1}</Badge>
+                    </div>
+                  </CardHeader>
+
+                  <CardContent className="pt-5">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div>
+                        <label htmlFor={`passenger-name-${index}`} className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                          Full Name *
+                        </label>
+                        <Input
+                          id={`passenger-name-${index}`}
+                          type="text"
+                          required
+                          placeholder="Enter full name"
+                          value={passengerDetails[index]?.name || ''}
+                          onChange={(e) =>
+                            updatePassenger(index, 'name', e.target.value)
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor={`passenger-age-${index}`} className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                          Age *
+                        </label>
+                        <Input
+                          id={`passenger-age-${index}`}
+                          type="number"
+                          min="1"
+                          max="120"
+                          required
+                          placeholder="Enter age"
+                          value={passengerDetails[index]?.age || ''}
+                          onChange={(e) =>
+                            updatePassenger(index, 'age', e.target.value)
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor={`passenger-gender-${index}`} className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                          Gender *
+                        </label>
+                        <Select
+                          id={`passenger-gender-${index}`}
+                          value={passengerDetails[index]?.gender || ''}
+                          onValueChange={(gender) =>
+                            updatePassenger(index, 'gender', gender)
+                          }
+                          options={[
+                            { value: 'Male', label: 'Male' },
+                            { value: 'Female', label: 'Female' },
+                            { value: 'Other', label: 'Other' },
+                          ]}
+                          placeholder="Select gender"
+                        />
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+
+            {/* Booking & Payment Summary */}
+            <Card className="bg-slate-800/90 border-slate-700 h-fit lg:sticky lg:top-24">
+              <CardHeader className="border-b border-slate-700/70 pb-4">
+                <CardTitle className="text-xl text-white">Booking Summary</CardTitle>
+                <p className="text-sm font-medium text-emerald-400 pt-1">
+                  {busDetails.operator || 'Bus Operator'}
+                  {busDetails.busType ? ` • ${busDetails.busType}` : ''}
+                </p>
+              </CardHeader>
+
+              <CardContent className="pt-5 space-y-4">
+                <div className="space-y-2.5 text-sm">
+                  <div className="flex justify-between text-slate-300">
+                    <span>Departure</span>
+                    <span className="font-semibold text-white">{departureTime}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-300">
+                    <span>Arrival</span>
+                    <span className="font-semibold text-white">{arrivalTime}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-300">
+                    <span className="flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-emerald-400" />
+                      Duration
+                    </span>
+                    <span className="font-semibold text-white">
+                      {getDuration(busDetails.dep_time, busDetails.arrivalTime)}
+                    </span>
+                  </div>
+                </div>
+
+                {paymentError && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-400">
+                    {paymentError}
+                  </div>
+                )}
+
+                <div className="border-t border-slate-700/70 pt-4 space-y-2">
+                  <div className="flex justify-between text-sm text-slate-300">
+                    <span>Base Fare ({seatCount})</span>
+                    <span className="font-medium text-slate-100">₹{totalAmount}</span>
+                  </div>
+                  <div className="flex justify-between items-center font-bold text-xl pt-1">
+                    <span className="text-white">Total</span>
+                    <span className="text-emerald-400">₹{totalAmount}</span>
+                  </div>
+                </div>
+
+                <Button
+                  className="w-full"
+                  size="lg"
+                  onClick={handlePayment}
+                  disabled={!isFormValid() || processingPayment}
+                >
+                  {processingPayment ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Initiating Payment...
+                    </>
+                  ) : (
+                    <>
+                      <CreditCard className="w-4 h-4" />
+                      Proceed to Payment
+                    </>
+                  )}
+                </Button>
+
+                <div className="flex items-center justify-center gap-2 text-xs text-slate-400 pt-1">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  <span>Secured by Razorpay</span>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
       </motion.div>
 
       <Dialog
         open={showLoginModal}
         onClose={() => setShowLoginModal(false)}
-        sx={{ borderRadius: 9 }}
+        PaperProps={{
+          sx: {
+            backgroundColor: '#1e293b',
+            color: '#f1f5f9',
+            borderRadius: '16px',
+            border: '1px solid #334155',
+          },
+        }}
       >
         <Box>
           <Login
@@ -332,6 +456,6 @@ const PassengerDetails = () => {
       </Dialog>
     </div>
   );
-}
+};
 
 export default PassengerDetails;
