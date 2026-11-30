@@ -1,138 +1,126 @@
-import React, { useRef, useState, useEffect } from 'react';
-import { IoClose, IoChatbubbleEllipsesOutline } from 'react-icons/io5';
-import { GoogleGenAI } from "@google/genai";
-import { RiRobot2Line } from "react-icons/ri";
-import { FiUser } from "react-icons/fi";
+import { useEffect, useRef, useState } from 'react'
+import { Bot, LoaderCircle, MessageCircle, Send, UserRound, X } from 'lucide-react'
+import { Chat_API } from '../utils/constant'
+import { Input } from './ui/input'
+import { Button } from './ui/button'
+
+const SUGGESTIONS = ['How do I book a bus?', 'Can I cancel a ticket?', 'How can I track my bus?']
 
 const ChatBot = () => {
-  const [isOpen, setIsOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState([
-    { type: 'bot', text: "Hello! I'm TripTix Assistant. How can I help you today?" }
-  ]);
+  const [isOpen, setIsOpen] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [message, setMessage] = useState('')
+  const [messages, setMessages] = useState([
+    { type: 'bot', text: 'Hello, I’m TripTix Assistant. What can I help you with?' },
+  ])
+  const chatRef = useRef(null)
+  const inputRef = useRef(null)
 
-  const query = useRef();
-  const chatContainerRef = useRef();
-
-  const ai = new GoogleGenAI({ apiKey: import.meta.env.VITE_GPT_API_KEY });
   useEffect(() => {
-    if (chatContainerRef.current) {
-      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-    }
-  }, [message, loading]);
+    if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight
+  }, [messages, loading])
 
-  const handleAsk = async () => {
-    const inputText = query.current.value.trim();
-    if (!inputText) {
-      alert('Please enter a question.');
-      return;
-    }
+  useEffect(() => {
+    if (isOpen) inputRef.current?.focus()
+  }, [isOpen])
 
-    setMessage(prev => [...prev, { type: 'user', text: inputText }]);
-    query.current.value = '';
-    setLoading(true);
+  const handleAsk = async (event, suggestion) => {
+    event?.preventDefault()
+    if (loading) return
+    const text = (suggestion || message).trim()
+    if (!text) return
+
+    setMessage('')
+    setMessages((current) => [...current, { type: 'user', text }])
+    setLoading(true)
 
     try {
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: `You are an AI bot that answers based on this FAQ:
-
-          Q: How to book a bus?
-          A: Select a route, choose a bus, pick seats, and proceed to payment.
-
-          Q: How can I cancel a ticket?
-          A: Go to 'Profile' > My Bookings' > select the ticket > click cancel.
-
-          Q: Is there a refund policy?
-          A: Yes, cancellations before 24 hours get 100% refund.
-
-          Q: How can I contact support?
-          A: Email us at help@triptix.com or call 1800-000-000.
-
-          Only respond using this information.
-
-          Question: ${inputText}`
-      });
-
-      setMessage(prev => [...prev, { type: 'bot', text: response.text }]);
-    } catch (err) {
-      console.error("Error:", err.message);
-      setMessage(prev => [...prev, { type: 'bot', text: "Sorry, something went wrong." }]);
+      const response = await fetch(Chat_API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ message: text }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok || data.success === false) {
+        throw new Error(data.message || 'The assistant is unavailable right now. Please try again.')
+      }
+      if (!data.reply) throw new Error('The assistant returned an empty reply. Please try again.')
+      setMessages((current) => [...current, { type: 'bot', text: data.reply }])
+    } catch (error) {
+      const detail = error instanceof TypeError
+        ? 'Could not reach TripTix. Check that the server is running and try again.'
+        : error.message || 'Something went wrong. Please try again.'
+      setMessages((current) => [...current, { type: 'bot', text: detail, error: true }])
+    } finally {
+      setLoading(false)
     }
-
-    setLoading(false);
-  };
-
-  const handleSuggestedClick = (text) => {
-    query.current.value = text;
-    handleAsk();
-  };
+  }
 
   return (
-    <div className="fixed bottom-4 right-4 z-50">
+    <div className="chat-widget-root fixed bottom-5 right-5 z-50">
       {isOpen ? (
-        <div className="w-[340px] h-[460px]  rounded-2xl shadow-2xl flex flex-col border border-transparent">
-          <div className="bg-[#39b290] text-white p-4 flex justify-between items-center rounded-t-2xl">
-            <h3 className="font-bold text-lg">TripTix Assistant</h3>
-            <IoClose className="cursor-pointer text-2xl" onClick={() => setIsOpen(false)} />
-          </div>
+        <section className="chat-panel" role="dialog" aria-modal="false" aria-label="TripTix Assistant">
+          <header className="chat-header">
+            <span className="chat-header-icon"><Bot size={18} aria-hidden="true" /></span>
+            <div className="chat-header-copy">
+              <strong>TripTix Assistant</strong>
+              <span>Travel help, when you need it</span>
+            </div>
+            <Button type="button" variant="ghost" size="icon" className="chat-close" onClick={() => setIsOpen(false)} aria-label="Close chat">
+              <X size={18} aria-hidden="true" />
+            </Button>
+          </header>
 
-          <div ref={chatContainerRef} className="flex-1 overflow-y-auto px-4 py-3 text-sm text-gray-700 bg-white">
-            {message.map((msg, index) => (
-              <div key={index} className={`flex mb-2 ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div className={`rounded-2xl px-4 py-2 text-sm max-w-[80%] shadow-md flex items-start gap-2 ${
-                  msg.type === 'user' ? 'bg-[#39b290] text-white rounded-br-none' : 'bg-gray-100 text-gray-700 rounded-bl-none'
-                }`}>
-                  {msg.type === 'user' ? <FiUser className="mt-0.5" /> : <RiRobot2Line className="text-xl mt-0.5 text-blue-600" />}
-                  <span>{msg.text}</span>
-                </div>
+          <div className="chat-messages" ref={chatRef} aria-live="polite" aria-relevant="additions text">
+            {messages.map((item, index) => (
+              <div key={`${item.type}-${index}`} className={`chat-message-row ${item.type === 'user' ? 'is-user' : ''}`}>
+                <span className={`chat-avatar ${item.type === 'user' ? 'is-user' : ''}`} aria-hidden="true">
+                  {item.type === 'user' ? <UserRound size={15} /> : <Bot size={15} />}
+                </span>
+                <p className={`chat-message ${item.type === 'user' ? 'is-user' : ''} ${item.error ? 'has-error' : ''}`}>
+                  {item.text}
+                </p>
               </div>
             ))}
             {loading && (
-              <div className="flex justify-start text-gray-500 text-xs italic mt-1">
-                <span>Thinking...</span>
+              <div className="chat-message-row" role="status" aria-label="Assistant is replying">
+                <span className="chat-avatar" aria-hidden="true"><Bot size={15} /></span>
+                <p className="chat-message chat-typing"><span /><span /><span /></p>
               </div>
             )}
           </div>
 
-          <div className="flex flex-wrap p-2 gap-2 border-t border-t-gray-300 bg-white">
-            {["How to book bus?", "How to cancel ticket?", "Refund Policies", "Contact support"].map((text, idx) => (
-              <button
-                key={idx}
-                onClick={() => handleSuggestedClick(text)}
-                className="px-3 py-1 text-sm bg-white text-gray-800 rounded-full hover:bg-green-100 hover:text-green-900 font-semibold border border-gray-100 shadow-md cursor-pointer transition"
-              >
-                {text}
+          <div className="chat-suggestions" aria-label="Suggested questions">
+            {SUGGESTIONS.map((suggestion) => (
+              <button key={suggestion} type="button" onClick={(event) => handleAsk(event, suggestion)} disabled={loading}>
+                {suggestion}
               </button>
             ))}
           </div>
 
-          <div className="p-2 border-t bg-gray-800 flex gap-2 bg-white">
-            <input
-              ref={query}
+          <form className="chat-composer" onSubmit={handleAsk}>
+            <Input
+              ref={inputRef}
+              value={message}
+              onChange={(event) => setMessage(event.target.value)}
               type="text"
-              placeholder="Type your question..."
-              className="w-full p-2 border border-gray-300 text-gray-700 rounded-md text-sm bg-white focus:outline-green-300 focus:ring-2"
-              onKeyDown={(e) => e.key === 'Enter' && handleAsk()}
+              placeholder="Ask about your trip…"
+              aria-label="Message TripTix Assistant"
+              maxLength={2000}
+              disabled={loading}
             />
-            <button
-              onClick={handleAsk}
-              className="bg-[#23a983] text-white px-4 py-2 rounded-md text-sm hover:bg-[#23a983] transition cursor-pointer"
-            >
-              Ask
-            </button>
-          </div>
-        </div>
+            <Button type="submit" size="icon" className="chat-send" disabled={loading || !message.trim()} aria-label="Send message">
+              {loading ? <LoaderCircle className="animate-spin" size={17} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />}
+            </Button>
+          </form>
+        </section>
       ) : (
-        <button
-          className="bg-[#39b290] text-white p-4 rounded-full shadow-xl hover:bg-[#23a983] transition cursor-pointer"
-          onClick={() => setIsOpen(true)}
-        >
-          <IoChatbubbleEllipsesOutline className="text-2xl" />
-        </button>
+        <Button type="button" className="chat-launcher" size="icon" onClick={() => setIsOpen(true)} aria-label="Open chat assistant">
+          <MessageCircle size={22} aria-hidden="true" />
+        </Button>
       )}
     </div>
-  );
-};
+  )
+}
 
-export default ChatBot;
+export default ChatBot
